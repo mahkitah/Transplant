@@ -252,7 +252,7 @@ def set_shortcuts():
 
 
 LINK_REGEX = re.compile(r'(https?://)([^\s\n\r]+)')
-REPL_PATTERN = r'<a href="\1\2"{}>\2</a>'
+REPL_PATTERN = r'<a href="\1\2">\2</a>'
 LEVEL_SETTING_NAME_MAP = {
     40: 'bad',
     30: 'warning',
