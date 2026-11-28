@@ -143,7 +143,7 @@ class TorrentInfo:
         self.set_common_gazelle(tr_resp)
         self.rel_type = ReleaseType[tr_resp['group']['releaseTypeName']]
         self.alb_descr = tr_resp['group']['wikiBBcode']
-        self.proxy_img = tr_resp['group']['proxyImage']
+        self.proxy_img = tr_resp['group']['proxyImage'] or None
 
         # strip disambiguation nr from artists
         self.strip_artists()
