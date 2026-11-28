@@ -25,15 +25,14 @@ class BaseApi:
         self.tr = tracker
         self.url = self.tr.site
         self.session = requests.Session()
-        self.last_x_reqs = deque([.0], maxlen=self.tr.req_limit)
         self.session.headers.update({"Authorization": key})
         self._account_info = None
 
-    def _rate_limit(self):
-        t = time.time() - self.last_x_reqs[0]
-        if t <= 10:
-            time.sleep(10 - t)
+    def _rate_limit(self, action: str):
+        raise NotImplementedError
 
+    def _limit_update(self, r_dict: dict, now: float):
+        raise NotImplementedError
 
     @property
     def announce(self):
@@ -53,10 +52,16 @@ class BaseApi:
         kwargs.update(action=action)
         req_method = 'POST' if data or files else 'GET'
 
-        self._rate_limit()
-        r = self.session.request(req_method, url, params=kwargs, data=data, files=files)
-        self.last_x_reqs.append(time.time())
-
+        self._rate_limit(action)
+        while True:
+            r = self.session.request(req_method, url, params=kwargs, data=data, files=files)
+            now = time.time()
+            if r.status_code == 429:
+                slptime = int(r.headers['retry-after'])
+                time.sleep(slptime)
+                continue
+            else:
+                break
         try:
             r_dict = r.json()
         except JSONDecodeError:
@@ -64,6 +69,7 @@ class BaseApi:
                 return r.content
             else:
                 raise RequestFailure(f'no json, no torrent. {r.status_code}')
+        self._limit_update(r_dict, now)
 
         status = r_dict.get('status')
         if status == 'success':
@@ -90,6 +96,15 @@ class RedApi(BaseApi):
     def __init__(self, key=None):
         super().__init__(TR.RED, key)
         self._img_auth = None
+        self.last_x_reqs = deque([.0], maxlen=self.tr.req_limit)
+
+    def _rate_limit(self, action):
+        t = time.time() - self.last_x_reqs[0]
+        if t <= 10:
+            time.sleep(10 - t)
+
+    def _limit_update(self, r_dict, now: float):
+        self.last_x_reqs.append(now)
 
     def upload(self, data: dict, files: list):
         try:
@@ -130,7 +145,49 @@ class RedApi(BaseApi):
 class OpsApi(BaseApi):
     def __init__(self, key=None):
         super().__init__(TR.OPS, f"token {key}")
+        self.balance = 60000
+        self.expire = 0.0
+        self._costs = None
 
+    @property
+    def costs(self):
+        if self._costs is None:
+            while True:
+                r = self.session.get(self.url + 'ajax.php?action=endpoint')
+                if r.status_code == 429:
+                    slptime = int(r.headers['retry-after'])
+                    time.sleep(slptime)
+                    continue
+                else:
+                    break
+
+            j = r.json()
+            assert j['status'] == 'success'
+            self.balance = j['info']['balance']
+            self.expire = time.time() + j['info']['ttl']
+            costs = {}
+            for endpoint_dict in j['response']:
+                costs[endpoint_dict['endpoint']] = endpoint_dict['cost']
+            self._costs = costs
+        return self._costs
+
+    def _rate_limit(self, action):
+        cost = self.costs.get(action, 0)
+        if not cost:
+            return
+        time_to_exp = self.expire - time.time()
+        if time_to_exp > 0 and self.balance < cost:
+            time.sleep(time_to_exp)
+        if action == 'download':  # does not return json and does not trigger _limit_update()
+            self.balance -= cost
+
+    def _limit_update(self, r_dict, now):
+        info = r_dict['info']
+        self.balance = info['balance']
+        ttl = info['ttl']
+        expire = now + ttl
+        if expire < self.expire or now > self.expire:
+            self.expire = expire
 
 
 def sleeve(trckr: TR, **kwargs) -> RedApi | OpsApi:
