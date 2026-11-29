@@ -1,3 +1,6 @@
+2.6.5
+- Use new OPS rate limiting system
+- Status 429 handling for RED and OPS
 2.6.4
 - Fix: Fail when source has no cover
 2.6.3
